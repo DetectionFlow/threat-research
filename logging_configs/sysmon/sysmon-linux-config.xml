@@ -1,0 +1,221 @@
+<!--
+  Sysmon for Linux: lean server detection config
+  - EID 1  ProcessCreate: ALL (command line + parent command line is the core telemetry)
+  - EID 3  NetworkConnect: only programs that rarely talk to the network legitimately
+  - EID 11 FileCreate / EID 23 FileDelete: only persistence, web-shell and anti-forensics paths
+  - EID 9/10 RawAccessRead / ptrace: all (rare on servers)
+  Every include match carries an ATT&CK RuleName (technique_id=...,technique_name=...).
+  Exclude groups always win over include groups.
+
+  Install / update:  sudo ./install.sh   (or: sysmon -accepteula -i FILE / sysmon -c FILE)
+  Web-service users: www-data;apache;nginx;tomcat. install.sh option "web-user NAME" appends to every list.
+-->
+<Sysmon schemaversion="4.90">
+  <EventFiltering>
+
+    <!-- ===== EID 1 ProcessCreate: log everything ===== -->
+    <RuleGroup name="" groupRelation="or">
+      <ProcessCreate onmatch="exclude">
+        <!-- Add trusted, very noisy agents by exact path after measuring. Never exclude shells,
+             interpreters, curl/wget or ssh. e.g.
+        <ParentImage condition="is">/usr/sbin/zabbix_agentd</ParentImage> -->
+      </ProcessCreate>
+    </RuleGroup>
+
+    <!-- ===== EID 3 NetworkConnect: high-signal programs only ===== -->
+    <RuleGroup name="" groupRelation="or">
+      <NetworkConnect onmatch="include">
+        <Rule name="technique_id=T1105,technique_name=Ingress Tool Transfer" groupRelation="or">
+          <Image condition="end with">/curl</Image>
+          <Image condition="end with">/wget</Image>
+          <Image condition="end with">/ftp</Image>
+          <Image condition="end with">/tftp</Image>
+        </Rule>
+        <!-- Shells and text tools should never open sockets: classic reverse shells -->
+        <Rule name="technique_id=T1059.004,technique_name=Shell Network Connection" groupRelation="or">
+          <Image condition="end with">/bash</Image>
+          <Image condition="end with">/sh</Image>
+          <Image condition="end with">/dash</Image>
+          <Image condition="end with">/zsh</Image>
+          <Image condition="end with">/ksh</Image>
+          <Image condition="end with">awk</Image>
+          <Image condition="end with">/lua</Image>
+          <Image condition="end with">/telnet</Image>
+        </Rule>
+        <Rule name="technique_id=T1095,technique_name=Netcat Socat" groupRelation="or">
+          <Image condition="end with">/nc</Image>
+          <Image condition="end with">/ncat</Image>
+          <Image condition="end with">/netcat</Image>
+          <Image condition="end with">/nc.openbsd</Image>
+          <Image condition="end with">/nc.traditional</Image>
+          <Image condition="end with">/socat</Image>
+        </Rule>
+        <Rule name="technique_id=T1021.004,technique_name=SSH Outbound" groupRelation="or">
+          <Image condition="end with">/ssh</Image>
+          <Image condition="end with">/scp</Image>
+          <Image condition="end with">/sftp</Image>
+          <Image condition="end with">/sshpass</Image>
+        </Rule>
+        <Rule name="technique_id=T1046,technique_name=Network Scanner" groupRelation="or">
+          <Image condition="end with">/nmap</Image>
+          <Image condition="end with">/masscan</Image>
+          <Image condition="end with">/zmap</Image>
+        </Rule>
+        <Rule name="technique_id=T1105,technique_name=Connection From Staging Dir" groupRelation="or">
+          <Image condition="begin with">/tmp/</Image>
+          <Image condition="begin with">/var/tmp/</Image>
+          <Image condition="begin with">/dev/shm/</Image>
+          <Image condition="begin with">/run/user/</Image>
+        </Rule>
+        <!-- Any outbound connection by a web-service account. The server/runtime's own app
+             traffic is dropped in the exclude group below, so what's left is something a web
+             shell launched. (mod_php/fsockopen inside apache2 or php-fpm is not caught.) -->
+        <Rule name="technique_id=T1505.003,technique_name=Web Shell Child Outbound" groupRelation="and">
+          <Initiated condition="is">true</Initiated>
+          <User condition="is any">www-data;apache;nginx;tomcat</User>
+        </Rule>
+      </NetworkConnect>
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <NetworkConnect onmatch="exclude">
+        <DestinationIp condition="begin with">127.</DestinationIp>
+        <DestinationIp condition="is">::1</DestinationIp>
+        <Rule name="" groupRelation="and">
+          <User condition="is any">www-data;apache;nginx;tomcat</User>
+          <Image condition="contains any">php-fpm;/nginx;/httpd;/apache2;/java</Image>
+        </Rule>
+      </NetworkConnect>
+    </RuleGroup>
+
+    <!-- ===== EID 5 ProcessTerminate: off ===== -->
+    <RuleGroup name="" groupRelation="or">
+      <ProcessTerminate onmatch="include"/>
+    </RuleGroup>
+
+    <!-- ===== EID 9 RawAccessRead: all (disk dumping, credential theft from raw devices) ===== -->
+    <RuleGroup name="" groupRelation="or">
+      <RawAccessRead onmatch="exclude"/>
+    </RuleGroup>
+
+    <!-- ===== EID 10 ProcessAccess (ptrace): all (injection, memory scraping) ===== -->
+    <RuleGroup name="" groupRelation="or">
+      <ProcessAccess onmatch="exclude"/>
+    </RuleGroup>
+
+    <!-- ===== EID 11 FileCreate: persistence, web shells, staging. NEW files only: appends and
+         overwrites of existing files are not logged (EID 1 command lines + auditd cover those). ===== -->
+    <RuleGroup name="" groupRelation="or">
+      <FileCreate onmatch="include">
+        <Rule name="technique_id=T1053.003,technique_name=Cron" groupRelation="or">
+          <TargetFilename condition="begin with">/etc/cron</TargetFilename>
+          <TargetFilename condition="begin with">/var/spool/cron</TargetFilename>
+          <TargetFilename condition="begin with">/var/spool/at</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1543.002,technique_name=Systemd Service" groupRelation="or">
+          <TargetFilename condition="begin with">/etc/systemd/</TargetFilename>
+          <TargetFilename condition="begin with">/usr/lib/systemd/system/</TargetFilename>
+          <TargetFilename condition="begin with">/lib/systemd/system/</TargetFilename>
+          <TargetFilename condition="contains">/.config/systemd/user/</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1037.004,technique_name=RC Scripts" groupRelation="or">
+          <TargetFilename condition="begin with">/etc/init.d/</TargetFilename>
+          <TargetFilename condition="is">/etc/rc.local</TargetFilename>
+          <TargetFilename condition="begin with">/etc/update-motd.d/</TargetFilename>
+        </Rule>
+        <!-- Any new file under a .ssh dir: authorized_keys, plus temp/swap files from sed -i or
+             editors modifying an existing one (FileCreate only fires for NEW files). -->
+        <Rule name="technique_id=T1098.004,technique_name=SSH Authorized Keys" groupRelation="or">
+          <TargetFilename condition="contains">/.ssh/</TargetFilename>
+          <TargetFilename condition="begin with">/etc/ssh/</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1546.004,technique_name=Shell Config Modification" groupRelation="or">
+          <TargetFilename condition="end with">/.bashrc</TargetFilename>
+          <TargetFilename condition="end with">/.bash_profile</TargetFilename>
+          <TargetFilename condition="end with">/.bash_login</TargetFilename>
+          <TargetFilename condition="end with">/.profile</TargetFilename>
+          <TargetFilename condition="end with">/.zshrc</TargetFilename>
+          <TargetFilename condition="begin with">/etc/profile</TargetFilename>
+          <TargetFilename condition="is">/etc/bash.bashrc</TargetFilename>
+          <TargetFilename condition="is">/etc/bashrc</TargetFilename>
+          <TargetFilename condition="is">/etc/environment</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1574.006,technique_name=Dynamic Linker Hijacking" groupRelation="or">
+          <TargetFilename condition="is">/etc/ld.so.preload</TargetFilename>
+          <TargetFilename condition="begin with">/etc/ld.so.conf</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1548.003,technique_name=Sudoers Modification" groupRelation="or">
+          <TargetFilename condition="is">/etc/sudoers</TargetFilename>
+          <TargetFilename condition="begin with">/etc/sudoers.d/</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1136.001,technique_name=Account Files" groupRelation="or">
+          <TargetFilename condition="begin with">/etc/passwd</TargetFilename>
+          <TargetFilename condition="begin with">/etc/shadow</TargetFilename>
+          <TargetFilename condition="begin with">/etc/group</TargetFilename>
+          <TargetFilename condition="begin with">/etc/gshadow</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1556.003,technique_name=PAM Modification" groupRelation="or">
+          <TargetFilename condition="begin with">/etc/pam.d/</TargetFilename>
+          <TargetFilename condition="contains">/security/pam_</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1547.006,technique_name=Kernel Module" groupRelation="or">
+          <TargetFilename condition="end with">.ko</TargetFilename>
+          <TargetFilename condition="begin with">/etc/modules-load.d/</TargetFilename>
+          <TargetFilename condition="begin with">/etc/modprobe.d/</TargetFilename>
+        </Rule>
+        <!-- Script file written BY a web-service account (upload/RCE dropping a shell).
+             Deploys by other users don't match, so this stays quiet. -->
+        <Rule name="technique_id=T1505.003,technique_name=Web Shell Drop" groupRelation="and">
+          <TargetFilename condition="contains any">.php;.phtml;.phar;.jsp;.jspx;.war</TargetFilename>
+          <User condition="is any">www-data;apache;nginx;tomcat</User>
+        </Rule>
+        <Rule name="technique_id=T1105,technique_name=File In Staging Dir" groupRelation="or">
+          <TargetFilename condition="begin with">/dev/shm/</TargetFilename>
+          <TargetFilename condition="begin with">/var/tmp/</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1554,technique_name=System Binary Written" groupRelation="or">
+          <TargetFilename condition="begin with">/usr/bin/</TargetFilename>
+          <TargetFilename condition="begin with">/usr/sbin/</TargetFilename>
+          <TargetFilename condition="begin with">/usr/local/bin/</TargetFilename>
+          <TargetFilename condition="begin with">/usr/local/sbin/</TargetFilename>
+        </Rule>
+      </FileCreate>
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileCreate onmatch="exclude">
+        <!-- Package installs (correlate with apt/dpkg/dnf logs instead). On RHEL, dnf is Python
+             and writes in-process, so patching shows up as a one-off burst: accepted. -->
+        <Image condition="is any">/usr/bin/dpkg;/usr/bin/rpm;/usr/bin/dnf5</Image>
+        <!-- POSIX shared memory used by PostgreSQL and Python multiprocessing -->
+        <TargetFilename condition="begin with">/dev/shm/PostgreSQL.</TargetFilename>
+        <TargetFilename condition="begin with">/dev/shm/sem.</TargetFilename>
+        <!-- Framework template caches written by the web user, if they prove noisy:
+        <TargetFilename condition="contains">/storage/framework/views/</TargetFilename> -->
+      </FileCreate>
+    </RuleGroup>
+
+    <!-- ===== EID 23 FileDelete: anti-forensics ===== -->
+    <RuleGroup name="" groupRelation="or">
+      <FileDelete onmatch="include">
+        <Rule name="technique_id=T1070.002,technique_name=Clear Linux Logs" groupRelation="or">
+          <TargetFilename condition="begin with">/var/log/</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1070.003,technique_name=Clear Command History" groupRelation="or">
+          <TargetFilename condition="end with">_history</TargetFilename>
+        </Rule>
+        <Rule name="technique_id=T1070.004,technique_name=Delete From Staging Dir" groupRelation="or">
+          <TargetFilename condition="begin with">/dev/shm/</TargetFilename>
+          <TargetFilename condition="begin with">/var/tmp/</TargetFilename>
+        </Rule>
+      </FileDelete>
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileDelete onmatch="exclude">
+        <!-- Normal log rotation and journal vacuuming -->
+        <Image condition="is any">/usr/sbin/logrotate;/usr/lib/systemd/systemd-journald;/lib/systemd/systemd-journald</Image>
+        <TargetFilename condition="begin with">/dev/shm/PostgreSQL.</TargetFilename>
+        <TargetFilename condition="begin with">/dev/shm/sem.</TargetFilename>
+      </FileDelete>
+    </RuleGroup>
+
+  </EventFiltering>
+</Sysmon>

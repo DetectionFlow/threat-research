@@ -1,0 +1,150 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.3.2.json
+id: 913db02c-8994-41f6-b42c-18e8d250c771
+title: PHP Session Decode Failure - Possible PHP2Shell Attempt
+lifecycle: development
+
+metadata:
+  created_at: "2026-10-22"
+  version: "0.1.0"
+  authors:
+    - Steve Cooper
+
+detection_context:
+  severity: medium
+  description: |
+    Detects the PHP warning "Failed to decode session object. Session has been destroyed".
+    PHP2Shell leaves the session in a corrupted state after the pre-script memory-exhaustion bailout.
+    On PHP-FPM, exploitation relies on the application decoding that session (session_start() /
+    session_decode()), which logs this warning. Unlike the memory-exhaustion fatal, the line carries the
+    real script path and line number.
+  false_positives: |
+    Corrupted or truncated session files (disk full, crashed writers, stale shared storage).
+    session.serialize_handler mismatch, e.g. after a PHP upgrade or when apps with different handlers
+    share a session store.
+    Clients replaying session IDs from another application on the same host.
+  implementation_guidance: |
+    Requires log_errors=On and E_WARNING included in error_reporting; some hardening guides drop
+    warnings, which silences this line. Collect the Apache/nginx error logs and any PHP error_log or
+    php-fpm pool error logs.
+    Log locations on default installs (log_errors=On, error_log unset):
+      - Apache + mod_php: Apache error log, with "[client IP:port]".
+      - nginx + php-fpm: nginx error log, wrapped as "FastCGI sent in stderr", with "client: IP".
+      - Apache + php-fpm: Apache error log, wrapped as "[proxy_fcgi:error] ... AH01071".
+      - RHEL/Rocky/Alma php-fpm: /var/log/php-fpm/www-error.log, with no client IP.
+    Anything that sets error_log (php.ini, an FPM pool php_admin_value, a control panel) overrides this,
+    so check each host's effective value.
+    Default onboarding assumed per variant. Apache and nginx come from each vendor's own integration.
+    php-fpm pool error logs (www-error.log) have no vendor integration on any platform, so each variant
+    names a placeholder source for them: php:error (Splunk), php.error (Elastic), php_error (CrowdStrike),
+    PHPError_CL (Sentinel). Rename it to match your onboarding, or drop it if you don't collect those logs.
+    Every variant extracts the PHP level, message, file, line and client IP itself and filters on those
+    fields, so no PHP-specific parsing is needed at ingest.
+      - spl: index=main (the default when an input sets no index) with sourcetype apache:error (Splunk
+        Add-on for Apache Web Server) and nginx:plus:error (Splunk Add-on for NGINX). Change the index if
+        your inputs set one.
+      - kuery / esql (Elastic): the apache.error and nginx.error data streams from the Apache and Nginx
+        integrations, which put the error text in message and the host in host.name.
+      - cql (CrowdStrike Falcon NG-SIEM / LogScale): Apache via the apache/http-server package parser
+        (#type, plain or package-qualified as apache/http-server:apache_error) and nginx via the nginx/nginx
+        package (#event.dataset="nginx.error"). Neither parser maps the PHP part of the line, so the PHP
+        fields are extracted from @rawstring.
+        Host is @collect.host from the Falcon LogScale Collector.
+      - kql (Sentinel): ApacheHTTPServer_CL and NGINX_CL are the tables the Custom Logs via AMA connector
+        creates for Apache and NGINX (TimeGenerated, RawData). union isfuzzy=true skips tables that don't
+        exist. Host is Computer when the table has it, otherwise the VM name from _ResourceId.
+      - yara-l (Google SecOps): APACHE and NGINX default parsers, which map the log message to
+        metadata.description. Host is target.hostname, falling back to principal.asset.hostname; check
+        your parser output. Correlations use YARA-L match windows, so no schedule.
+  investigation_guidance: |
+    Look for a pre-script memory-exhaustion fatal on the same host shortly before (see the
+    arm-stage detection), then for worker crashes and for processes or connections from the PHP worker.
+    A steady trickle from many clients with no OOM fatals usually points to session storage or
+    serializer problems.
+  references:
+    - https://calif.io/php2shell
+    - https://www.vulncheck.com/blog/php2shell-vulnerabilities
+    - https://www.php2shell.com/
+    - https://www.wiz.io/blog/php2shell-php-rce
+    - https://thephp.foundation/blog/2026/10/21/todays-php-security-release-and-how-were-strengthening-php-security/
+
+threat:
+  attack_version: "20"
+  attack:
+    - technique: T1190
+      tactics:
+        - Initial Access
+  cve:
+    - CVE-2026-109618
+    - CVE-2026-109619
+  custom_tags:
+    threat: PHP2Shell
+
+detection_content:
+  - language: spl
+    logic: |
+      ```php:error is a placeholder sourcetype for php-fpm pool error logs; rename or drop it```
+      index=main sourcetype IN ("apache:error", "nginx:plus:error", "php:error")
+      | rex "PHP (?<php_level>Fatal error|Warning):\s+(?<php_message>.+?) in (?<php_file>\S+) on line (?<php_line>\d+)"
+      | rex "(?:\[client |, client: )(?<src_ip>[^\]\s,]+?)(?::\d+)?[\],]"
+      | where php_level="Warning" AND like(php_message, "%Failed to decode session object%")
+      | table _time host source src_ip php_file php_line php_message
+  - language: kuery
+    logic: |
+      data_stream.dataset:("apache.error" or "nginx.error" or "php.error") and message:"PHP Warning" and message:"Failed to decode session object"
+  - language: cql
+    logic: |
+      // apache_error and nginx.error come from the apache/http-server and nginx/nginx packages; php_error is a placeholder
+      #type=/(^|:)(apache_error|php_error)$/ OR #event.dataset="nginx.error"
+      | @rawstring=/PHP (?<php_level>Fatal error|Warning):\s+(?<php_message>.+?) in (?<php_file>\S+) on line (?<php_line>\d+)/
+      | case { @rawstring=/(?:\[client |, client: )(?<client_ip>[^\]\s,]+?)(?::\d+)?[\],]/ ; * }
+      | php_level="Warning" php_message=/Failed to decode session object/
+      | table([@timestamp, @collect.host, client_ip, php_file, php_line, php_message])
+  - language: kql
+    logic: |
+      // ApacheHTTPServer_CL and NGINX_CL are the Custom Logs via AMA tables; PHPError_CL is a placeholder for php-fpm pool error logs
+      let php_rx = @"PHP (Fatal error|Warning):\s+(.+?) in (\S+) on line (\d+)";
+      union isfuzzy=true ApacheHTTPServer_CL, NGINX_CL, PHPError_CL
+      | extend PhpLevel = extract(php_rx, 1, RawData), PhpMessage = extract(php_rx, 2, RawData), PhpFile = extract(php_rx, 3, RawData), PhpLine = toint(extract(php_rx, 4, RawData))
+      | extend SrcIpAddr = extract(@"(?:\[client |, client: )([^\]\s,]+?)(?::\d+)?[\],]", 1, RawData), Host = coalesce(column_ifexists("Computer", ""), tostring(split(_ResourceId, "/")[-1]))
+      | where PhpLevel == "Warning" and PhpMessage contains "Failed to decode session object"
+      | project TimeGenerated, Host, SrcIpAddr, PhpFile, PhpLine, PhpMessage, RawData
+  - language: yara-l
+    logic: |
+      rule php_session_decode_failure {
+        meta:
+          author = "Steve Cooper"
+          description = "PHP session decode failure (Failed to decode session object)"
+          severity = "Medium"
+          reference = "https://calif.io/php2shell"
+
+        events:
+          // APACHE and NGINX default parsers; add the log type of any custom php-fpm error log parser
+          ($e.metadata.log_type = "APACHE" or $e.metadata.log_type = "NGINX")
+          re.regex($e.metadata.description, `PHP Warning:\s+.*Failed to decode session object`)
+
+        condition:
+          $e
+      }
+
+tests:
+  - name: Session decode failure - Apache mod_php
+    framework: synthetic
+    log:
+      _raw: '[Thu Oct 22 10:01:03.223456 2026] [php:warn] [pid 12345] [client 203.0.113.5:51236] PHP Warning:  session_start(): Failed to decode session object. Session has been destroyed in /var/www/html/index.php on line 12'
+    expected: hit
+  - name: Session decode failure - RHEL php-fpm www-error.log
+    framework: synthetic
+    log:
+      _raw: '[22-Oct-2026 10:01:03 UTC] PHP Warning:  session_start(): Failed to decode session object. Session has been destroyed in /var/www/html/index.php on line 12'
+    expected: hit
+links:
+  - type: related
+    target: 085a5561-a23e-4549-8cc5-228218aa7a9c
+  - type: related
+    target: 0cc0b631-cf39-46ca-9a9f-8f04e08472df
+
+changelog:
+  - date: "2026-10-22"
+    version: "0.1.0"
+    author: Steve Cooper
+    summary: Initial version.

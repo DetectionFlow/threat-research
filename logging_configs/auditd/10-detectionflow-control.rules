@@ -1,0 +1,10 @@
+## DetectionFlow audit control settings.
+## Loaded first (10-) so -D clears any existing rules before the overlay and base are added.
+## No -e 2 by default, so rules stay editable at runtime. In production, add -e 2 as the last line
+## of the last rules file to make them immutable until reboot (see README).
+## -i keeps optional distro-specific paths (Neo23x0's and ours) from aborting the whole load.
+-D
+-b 8192
+-f 1
+-i
+--backlog_wait_time 60000

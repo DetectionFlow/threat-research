@@ -1,0 +1,59 @@
+## ============================================================================================
+## DetectionFlow web-service auditd overlay.
+##
+## Layers ON TOP of the Neo23x0 base (50-neo23x0.rules). This file sorts before it (20- < 50-),
+## and auditd syscall matching is FIRST-MATCH, so activity by the web service accounts is tagged
+## with these web_* keys instead of Neo23x0's generic keys (process_creation, network_connect_*,
+## etc.). Neo23x0 keeps ownership of everything else (cron, systemd, rootkey/sshd, etcpasswd,
+## modules, tracing, shell_profiles, file deletion, timestomp, memory injection, namespaces, ...).
+##
+## This overlay is self-contained and publishable on its own as the DetectionFlow ruleset.
+##
+## Web service-account uids covered:
+##   33 = www-data (Apache/mod_php + nginx, Debian/Ubuntu); 48 = apache (httpd, RHEL/CentOS/Fedora).
+##   @PHP_FPM_UID@ = the uid of a DEDICATED php-fpm pool user, if the host runs one. Stock php-fpm
+##   runs as www-data/apache (already covered above); a per-pool user is an isolation hardening
+##   pattern. install.sh substitutes it, or drops these lines
+##   when there is no such user — it never falls back to uid 0.
+## auditd -F filters take a single value and are AND'd, so each uid needs its own rule (same key).
+## None of these accounts should ever exec a program, connect outbound, or change its privileges.
+## ============================================================================================
+
+## Web users running programs — the core webshell / RCE signal. (Beats Neo23x0 process_creation.)
+-a always,exit -F arch=b64 -S execve,execveat -F euid=33 -k web_exec
+-a always,exit -F arch=b32 -S execve,execveat -F euid=33 -k web_exec
+-a always,exit -F arch=b64 -S execve,execveat -F euid=48 -k web_exec
+-a always,exit -F arch=b32 -S execve,execveat -F euid=48 -k web_exec
+-a always,exit -F arch=b64 -S execve,execveat -F euid=@PHP_FPM_UID@ -k web_exec
+-a always,exit -F arch=b32 -S execve,execveat -F euid=@PHP_FPM_UID@ -k web_exec
+
+## Outbound IPv4/IPv6 connections by web users (reverse shells, stage-2 downloads). No success
+## filter, so failed/interrupted connects are caught too. Unix sockets skipped (nginx<->php-fpm).
+-a always,exit -F arch=b64 -S connect -F euid=33 -F saddr_fam=2 -k web_connect
+-a always,exit -F arch=b64 -S connect -F euid=33 -F saddr_fam=10 -k web_connect
+-a always,exit -F arch=b64 -S connect -F euid=48 -F saddr_fam=2 -k web_connect
+-a always,exit -F arch=b64 -S connect -F euid=48 -F saddr_fam=10 -k web_connect
+-a always,exit -F arch=b64 -S connect -F euid=@PHP_FPM_UID@ -F saddr_fam=2 -k web_connect
+-a always,exit -F arch=b64 -S connect -F euid=@PHP_FPM_UID@ -F saddr_fam=10 -k web_connect
+
+## Successful privilege changes by the web users.
+-a always,exit -F arch=b64 -S setuid,setgid,setreuid,setregid,setresuid,setresgid -F euid=33 -F success=1 -k web_privesc
+-a always,exit -F arch=b64 -S setuid,setgid,setreuid,setregid,setresuid,setresgid -F euid=48 -F success=1 -k web_privesc
+-a always,exit -F arch=b64 -S setuid,setgid,setreuid,setregid,setresuid,setresgid -F euid=@PHP_FPM_UID@ -F success=1 -k web_privesc
+
+## Webroot writes — file drops, webshell writes, defacement. (Neo23x0 does not watch /var/www.)
+## Off by default: CMS uploads and cache dirs written by the web user fire it constantly.
+## Uncomment on static or deploy-only webroots.
+#-a always,exit -F arch=b64 -F dir=/var/www -F perm=wa -k webroot_write
+
+## Web server / PHP config tampering. (Neo23x0 does not watch these app configs.)
+## Default locations for Debian/Ubuntu (apache2, php) and RHEL-family (httpd, php.ini, php.d,
+## php-fpm). Paths absent on this host are skipped thanks to -i in the control file.
+-a always,exit -F arch=b64 -F dir=/etc/apache2 -F perm=wa -k webserver_config
+-a always,exit -F arch=b64 -F dir=/etc/httpd -F perm=wa -k webserver_config
+-a always,exit -F arch=b64 -F dir=/etc/nginx -F perm=wa -k webserver_config
+-a always,exit -F arch=b64 -F dir=/etc/php -F perm=wa -k webserver_config
+-a always,exit -F arch=b64 -F path=/etc/php.ini -F perm=wa -k webserver_config
+-a always,exit -F arch=b64 -F dir=/etc/php.d -F perm=wa -k webserver_config
+-a always,exit -F arch=b64 -F path=/etc/php-fpm.conf -F perm=wa -k webserver_config
+-a always,exit -F arch=b64 -F dir=/etc/php-fpm.d -F perm=wa -k webserver_config
