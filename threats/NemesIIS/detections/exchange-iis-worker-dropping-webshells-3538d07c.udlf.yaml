@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: 3538d07c-50ad-4cad-997f-d044246d7665
+title: Exchange IIS Worker Dropping Webshells
+lifecycle: development
+metadata:
+  created_at: '2023-05-26'
+  version: 1.0.0
+detection_content:
+- language: kql
+  logic: |
+    DeviceFileEvents
+    | where InitiatingProcessFileName == 'w3wp.exe' | where InitiatingProcessCommandLine contains "MSExchange"
+    | where FolderPath has_any ("\\wwwroot\\", "HttpProxy\\owa\\","\\Temporary ASP.NET Files\\")
+    | where not(FolderPath has_any("\\tmp\\","\\dl3\\"))
+    | where FolderPath !endswith ".log" | where FolderPath !endswith ".json"
+    | where FolderPath !endswith ".ini"
+    | where FolderPath !endswith ".vb"
+    | where FolderPath !endswith '.tmp'
+    | where FolderPath !endswith '.xml'
+    | where FolderPath !endswith '.js'
+detection_context:
+  description: 'This query checks for the IIS worker process dropping files that resemble web shells and other artifacts seen in known attacks. Reference: https://msrc-blog.microsoft.com/2021/03/02/multiple-security-updates-released-for-exchange-server'
+threat:
+  custom_tags:
+    sentinel_solution: Web Shells Threat Protection
+    required_data_connectors:
+    - connectorId: MicrosoftThreatProtection
+      dataTypes:
+      - DeviceFileEvents
+    sentinel_content_type: hunting
+    sentinel_tactics:
+    - Execution
+    - Persistence
+links:
+- type: derived_from
+  target: https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Web%20Shells%20Threat%20Protection/Hunting%20Queries/exchange-iis-worker-dropping-webshell.yaml
+  source_format: azure-sentinel
+  source_id: 42e7df5b-80f6-49a5-946a-08026ec24807
+  source_version: 1.0.0
+  license: https://github.com/Azure/Azure-Sentinel/blob/master/LICENSE
+  modification: Translated into UDLF v0.3.0 by DetectionFlow; detection logic unchanged.
+- type: related
+  target: https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Web%20Shells%20Threat%20Protection/Hunting%20Queries/exchange-iis-worker-dropping-webshell.yaml

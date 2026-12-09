@@ -4,6 +4,7 @@ DetectionFlow threat research.
 
 - `detections/` - detections in [UDLF](https://github.com/DetectionFlow/udlf-schema) format, each with
   SPL, Elastic, CrowdStrike CQL, Sentinel KQL and Google SecOps YARA-L variants
+- `threats/` - detection packs organised by threat: [NemesIIS (CVE-2026-142748)](threats/NemesIIS/)
 - `logging_configs/` - logging configurations optimised for threat detection ([auditd](logging_configs/auditd/),
   [Sysmon for Linux](logging_configs/sysmon/))
 

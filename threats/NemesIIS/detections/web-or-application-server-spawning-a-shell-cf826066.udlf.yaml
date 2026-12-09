@@ -1,0 +1,255 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: cf826066-8c62-4702-896d-c97c1a1ca9c6
+title: Web or Application Server Spawning a Shell
+lifecycle: development
+metadata:
+  created_at: '2021-12-13'
+  version: 1.0.0
+  authors:
+  - Michael Haag, Nasreddine Bencherchali, Splunk
+detection_content:
+- language: spl
+  logic: |
+    | tstats `security_content_summariesonly`
+      count min(_time) as firstTime
+            max(_time) as lastTime
+
+    from datamodel=Endpoint.Processes where
+
+    (
+        Processes.parent_process_name IN (
+            "apache*",
+            "caddy",
+            "httpd",
+            "java",
+            "lighttpd",
+            "nginx",
+            "gs",
+            "ghostscript",
+            "php*",
+            "ruby*",
+            "tomcat*"
+        )
+        `linux_shells`
+    )
+    OR
+    (
+        Processes.parent_process_name IN (
+            "apache*.exe",
+            "beasvc.exe",
+            "caddy.exe",
+            "coldfusion.exe",
+            "frankenphp.exe",
+            "gswin32.exe",
+            "gswin32c.exe",
+            "gswin64.exe",
+            "gswin64c.exe",
+            "http*.exe",
+            "iisexpress.exe",
+            "java.exe",
+            "javaw.exe",
+            "jbosssvc.exe",
+            "jrun.exe",
+            "lighttpd.exe",
+            "lsphp*.exe",
+            "MSExchangeHMWorker.exe",
+            "nginx*.exe",
+            "openresty.exe",
+            "php*.exe",
+            "roadrunner.exe",
+            "ruby.exe",
+            "rubyw.exe",
+            "tomcat*.exe",
+            "traefik.exe",
+            "UMWorkerProcess.exe",
+            "w3wp.exe",
+            "wildfly-service.exe",
+            "ws_TomcatService.exe"
+        )
+        `windows_shells`
+    )
+
+    NOT Processes.parent_process_name IN ("phpstorm*")
+
+    NOT (
+        Processes.parent_process_name="w3wp.exe"
+        Processes.parent_process_path="C:\\Windows\\System32\\inetsrv\\w3wp.exe"
+        Processes.parent_process="*mobileframe server (64-bit)*"
+        Processes.process_name="cmd.exe"
+        Processes.process IN (
+            "*/c ren *",
+            "*eemsp_test*",
+            "*getworkorderpart_*"
+        )
+    )
+
+    NOT (
+        Processes.process_current_directory = "/opt/nessus_agent/*"
+        Processes.process_path = "/bin/sh"
+    )
+
+    NOT (
+        Processes.process_current_directory = "/home/*/jenkins/*"
+        Processes.process_path IN ("/bin/sh", "/bin/bash", "/usr/bin/bash")
+    )
+
+    NOT (
+        Processes.parent_process_path = "*\\ArcGis\\Portal\\framework\\runtime\\jre\\bin\\*"
+        Processes.parent_process_name = "javaw.exe"
+        Processes.process_name = "cmd.exe"
+        Processes.process = "*whoami*"
+    )
+
+    NOT (
+        Processes.parent_process_path = "C:\\Program Files\\CCSI\\Instance_*"
+        Processes.parent_process_name = "httpd.exe"
+        Processes.process_name = "cmd.exe"
+        Processes.process = "* /s /c *"
+        Processes.process IN (
+            "*ObixHMAC.exe*",
+            "*TraceGen.exe*",
+            "*UAAnalyzer.exe*"
+        )
+    )
+
+    by Processes.action Processes.dest Processes.original_file_name Processes.parent_process
+       Processes.parent_process_exec Processes.parent_process_guid Processes.parent_process_id
+       Processes.parent_process_name Processes.parent_process_path Processes.process Processes.process_exec
+       Processes.process_guid Processes.process_hash Processes.process_id Processes.process_integrity_level
+       Processes.process_name Processes.process_path Processes.process_current_directory Processes.user Processes.user_id Processes.vendor_product
+
+    | `drop_dm_object_name(Processes)`
+
+    | where NOT (
+        parent_process_name="ruby"
+        AND match(parent_process_path, "(?i)^/home/[^/]+/[.]rvm/rubies/ruby-[^/]+/bin/ruby$")
+        AND match(parent_process, "(?i)/rspec tests/")
+        AND match(process_current_directory, "(?i)^/home/[^/]+/jenkins/workspace/.+$")
+        AND process="sh"
+    )
+    | where (
+        NOT match(parent_process_name, "(?i)^javaw?(\.exe)?$")
+        OR match(parent_process, "(?i)(org\.apache\.catalina\.startup\.Bootstrap|-Dcatalina\.base=|org\.eclipse\.jetty\.start\.Main|-Djetty\.home=|org\.jboss\.modules\.Main|-Djboss\.home\.dir=|weblogic\.Server|-Dweblogic\.Name=|weblogic-launcher\.jar|com\.ibm\.ws\.runtime\.WsServer|com\.ibm\.ws\.kernel\.boot\.cmdline\.Bootstrap|com\.sun\.enterprise\.glassfish\.bootstrap\.ASMain|com\.caucho\.server\.resin\.Resin)")
+        OR match(parent_process, "(?i)(org\.springframework\.boot\.loader\.|quarkus-run\.jar|io\.quarkus\.runner\.GeneratedMain|io\.micronaut\.runtime\.Micronaut|io\.dropwizard\.cli\.ServerCommand|play\.core\.server\.ProdServerStart|io\.helidon\.microprofile\.server\.Main|io\.helidon\.webserver|io\.vertx\.core\.Launcher)")
+        OR match(parent_process, "(?i)(org\.keycloak|org\.apereo\.cas|org\.elasticsearch\.bootstrap\.Elasticsearch|com\.atlassian\.jira\.startup\.Launcher|BitbucketServerLauncher|com\.google\.gerrit\.pgm\.Daemon|-Dsolr\.solr\.home=|jenkins\.war)")
+    )
+
+    | where (
+        NOT match(parent_process_name, "(?i)ruby")
+        OR match(coalesce(parent_process,""), "(?i)\b(rails|rack|rackup|puma|passenger|unicorn|thin|webrick|falcon|sidekiq|sinatra|hanami|agoo|iodine)\b")
+    )
+
+    | where NOT (
+        match(parent_process_name, "(?i)^php")
+        AND match(
+            lower(trim(process)),
+            "^(cmd\.exe /s /c \"stty 2> nul\"|c:\\\\windows\\\\system32\\\\cmd\.exe /s /c \"mode con\"|sh -c \"stty -a \| grep columns\"|sh -c nproc|sh -c \"stty -g\"|sh -c \"tput (cols|lines)\")$"
+        )
+    )
+
+    | `security_content_ctime(firstTime)`
+    | `security_content_ctime(lastTime)`
+    | `web_or_application_server_spawning_a_shell_filter`
+  requires:
+  - type: macro
+    name: drop_dm_object_name(1)
+  - type: macro
+    name: linux_shells
+  - type: macro
+    name: security_content_ctime(1)
+  - type: macro
+    name: security_content_summariesonly
+  - type: macro
+    name: web_or_application_server_spawning_a_shell_filter
+  - type: macro
+    name: windows_shells
+detection_context:
+  severity: medium
+  description: 'This analytic identifies a Linux or Windows shell started by a web or application server process, including Java, PHP, Ruby workers running Puma workers, as well as Ghostscript image-rendering processes.
+
+    It uses process creation telemetry and the parent-child relationship to identify unexpected command execution from a service.
+
+    A shell launched by a rendering worker may follow activity in an upload or preview workflow; a matching process event is a behavioral signal and does not identify a specific vulnerability.
+
+    Review the parent service, child command line, and nearby application activity to determine whether the action was authorized.
+
+    '
+  false_positives: Filtering may be required on internal developer build systems or classify assets as web facing and restrict the analytic based on asset type.
+  implementation_guidance: 'The detection is based on data that originates from Endpoint Detection and Response (EDR) agents.
+
+    These agents are designed to provide security-related telemetry from the endpoints where the agent is installed.
+
+    To implement this search, you must ingest logs that contain the process GUID, process name, and parent process.
+
+    Additionally, you must ingest complete command-line executions. These logs must be processed using the appropriate Splunk Technology Add-ons that are specific to the EDR product.
+
+    The logs must also be mapped to the `Processes` node of the `Endpoint` data model. Use the Splunk Common Information Model (CIM) to normalize the field names and speed up the data modeling process.'
+  references:
+  - https://blog.netlab.360.com/ten-families-of-malicious-samples-are-spreading-using-the-log4j2-vulnerability-now/
+  - https://gist.github.com/olafhartong/916ebc673ba066537740164f7e7e1d72
+threat:
+  attack:
+  - technique: T1190
+  - technique: T1133
+  custom_tags:
+    escu_tags:
+    - story:BlackByte Ransomware
+    - story:CISA AA22-257A
+    - story:CISA AA22-264A
+    - story:Cleo File Transfer Software
+    - story:Data Destruction
+    - story:Flax Typhoon
+    - story:GhostRedirector IIS Module and Rungan Backdoor
+    - story:HAFNIUM Group
+    - story:Hermetic Wiper
+    - story:Java4Shell - CVE-2026-114938
+    - story:Log4Shell CVE-2021-44228
+    - story:Microsoft SharePoint Vulnerabilities
+    - story:Microsoft WSUS CVE-2025-59287
+    - story:NGINX2Root
+    - story:PHP-CGI RCE Attack on Japanese Organizations
+    - story:PHP2Shell
+    - story:PHP November 2026 Critical Vulnerabilities
+    - story:ProxyNotShell
+    - story:ProxyShell
+    - story:Ruby2Shell - CVE-2026-132825
+    - story:Upload2Shell - CVE-2026-125396
+    - story:SAP NetWeaver Exploitation
+    - story:Spring4Shell CVE-2022-22965
+    - story:SysAid On-Prem Software CVE-2023-47246 Vulnerability
+    - story:WS FTP Server Critical Vulnerabilities
+    - domain:endpoint
+    - asset:Endpoint
+    detection_type: ttp
+tests:
+- name: True Positive Test - Linux
+  framework: replay
+  attack_data:
+  - data: https://media.githubusercontent.com/media/splunk/attack_data/master/datasets/attack_techniques/T1190/java/java_spawn_shell_nix.log
+    source: Syslog:Linux-Sysmon/Operational
+    sourcetype: sysmon:linux
+  expected: hit
+- name: True Positive Test - Windows
+  framework: replay
+  attack_data:
+  - data: https://media.githubusercontent.com/media/splunk/attack_data/master/datasets/emerging_threats/php_cve_2026_115560/web_server_spawning_shell_windows.log
+    source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+    sourcetype: XmlWinEventLog
+  expected: hit
+- name: True Positive Test - Cisco EVM
+  framework: replay
+  attack_data:
+  - data: https://media.githubusercontent.com/media/splunk/attack_data/master/datasets/emerging_threats/php_cve_2026_115560/cisco_evm.log
+    source: not_applicable
+    sourcetype: cisco:evm:process_activity
+  expected: hit
+links:
+- type: derived_from
+  target: https://github.com/splunk/security_content/blob/develop/detections/endpoint/web_or_application_server_spawning_a_shell.yml
+  source_format: escu
+  source_id: 8fdb41ad-091c-4d7a-af1d-9123fe94b539
+  source_version: '10'
+  license: https://www.apache.org/licenses/LICENSE-2.0
+  modification: Translated into UDLF v0.3.0 by DetectionFlow; detection logic unchanged.
+- type: related
+  target: https://github.com/splunk/security_content/blob/develop/detections/endpoint/web_or_application_server_spawning_a_shell.yml
