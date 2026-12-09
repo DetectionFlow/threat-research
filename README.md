@@ -10,7 +10,7 @@ DetectionFlow threat research.
 
 | Threat | Detections | What it covers |
 |---|---|---|
-| [NemesIIS (CVE-2026-142748)](threats/NemesIIS/) | 18 | Post-exploitation on IIS servers running classic ASP.NET |
+| [NemesIIS (CVE-2026-142748)](threats/NemesIIS/) | 23 | Post-exploitation on IIS servers running classic ASP.NET |
 | [PHP2Shell](threats/PHP2Shell/) | 4 | PHP memory exhaustion and session decode failures in Apache and nginx error logs |
 
 ## License
