@@ -1,0 +1,105 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: f11c1478-289f-4f8d-8866-d21b3b5569bc
+title: Windows Suspicious C2 Named Pipe
+lifecycle: development
+metadata:
+  created_at: '2025-12-08'
+  version: 1.0.0
+  authors:
+  - Raven Tait, Splunk
+detection_content:
+- language: spl
+  logic: |
+    `sysmon`
+    (EventCode=17 OR EventCode=18)
+    NOT process_path IN (
+      "*:\\Program Files \(x86\)\\Adobe*",
+      "*:\\Program Files \(x86\)\\Google*",
+      "*:\\Program Files \(x86\)\\Microsoft*",
+      "*:\\Program Files\\Adobe*",
+      "*:\\Program Files\\Google*",
+      "*:\\Program Files\\Microsoft*",
+      "*:\\Windows\\system32\\SearchIndexer.exe",
+      "*:\\Windows\\System32\\svchost.exe",
+      "*:\\Windows\\SystemApps\\Microsoft*",
+      "*\\Amazon\\SSM\\Instance*",
+      "*\\AppData\\Local\\Google*",
+      "*\\AppData\\Local\\Kingsoft\\*",
+      "*\\AppData\\Local\\Microsoft*",
+      "System"
+    )
+
+    | stats  min(_time) as firstTime max(_time) as lastTime
+    count by dest dvc process_exec process_guid process_id process_path signature signature_id
+    vendor_product pipe_name user_id Image process_name
+
+    | lookup local=t suspicious_c2_named_pipes suspicious_pipe_name AS pipe_name OUTPUT tool, description
+    | where isnotnull(tool)
+    | `security_content_ctime(firstTime)`
+    | `security_content_ctime(lastTime)`
+    | `windows_suspicious_c2_named_pipe_filter`
+  requires:
+  - type: lookup
+    name: suspicious_c2_named_pipes
+  - type: macro
+    name: security_content_ctime(1)
+  - type: macro
+    name: sysmon
+  - type: macro
+    name: windows_suspicious_c2_named_pipe_filter
+detection_context:
+  severity: medium
+  description: 'The following analytic detects the creation or connection to known suspicious C2 named pipes.
+
+    It leverages Sysmon EventCodes 17 and 18 to identify known default pipe names used by C2 tools.
+
+    If confirmed malicious, this could allow an attacker to abuse these to potentially gain persistence, command and control, or further system compromise.
+
+    '
+  false_positives: False positives should be rare, investigate matches and apply additional filters as needed.
+  implementation_guidance: To successfully implement this search, you need to be ingesting logs with the process name and pipename from your endpoints. If you are using Sysmon, you must have at least version 6.0.4 of the Sysmon TA.
+  references:
+  - https://attack.mitre.org/techniques/T1218/009/
+  - https://docs.microsoft.com/en-us/windows/win32/ipc/named-pipes
+threat:
+  attack:
+  - technique: T1559
+  - technique: T1021.002
+  - technique: T1055
+  custom_tags:
+    escu_tags:
+    - story:Storm-0501 Ransomware
+    - story:APT37 Rustonotto and FadeStealer
+    - story:BlackByte Ransomware
+    - story:Brute Ratel C4
+    - story:Cobalt Strike
+    - story:DarkSide Ransomware
+    - story:Gozi Malware
+    - story:Graceful Wipe Out Attack
+    - story:Hellcat Ransomware
+    - story:LockBit Ransomware
+    - story:Meterpreter
+    - story:Remote Monitoring and Management Software
+    - story:Trickbot
+    - story:Tuoni
+    - domain:endpoint
+    - asset:Endpoint
+    detection_type: ttp
+tests:
+- name: True Positive Test
+  framework: replay
+  attack_data:
+  - data: https://media.githubusercontent.com/media/splunk/attack_data/master/datasets/attack_techniques/T1055/cobalt_strike/windows-sysmon.log
+    source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+    sourcetype: XmlWinEventLog
+  expected: hit
+links:
+- type: derived_from
+  target: https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_suspicious_c2_named_pipe.yml
+  source_format: escu
+  source_id: 90599d85-dc2a-4d4c-8c59-9485c3665828
+  source_version: '7'
+  license: https://www.apache.org/licenses/LICENSE-2.0
+  modification: Translated into UDLF v0.3.0 by DetectionFlow; detection logic unchanged.
+- type: related
+  target: https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_suspicious_c2_named_pipe.yml

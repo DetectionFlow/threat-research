@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: 2836194c-5ebd-48eb-9131-756b381471e9
+title: Cobalt Strike DNS Beaconing
+lifecycle: development
+metadata:
+  created_at: '2018-05-10'
+  version: 1.0.0
+  authors:
+  - Florian Roth (Nextron Systems)
+detection_content:
+- language: sigma
+  logic:
+    title: Cobalt Strike DNS Beaconing
+    id: 2975af79-28c4-4d2f-a951-9095f229df29
+    status: test
+    description: Detects suspicious DNS queries known from Cobalt Strike beacons
+    references:
+    - https://www.icebrg.io/blog/footprints-of-fin7-tracking-actor-patterns
+    - https://web.archive.org/web/20211022162145/https://www.sekoia.io/en/hunting-and-detecting-cobalt-strike/
+    author: Florian Roth (Nextron Systems)
+    date: '2018-05-10'
+    modified: '2022-10-09'
+    tags:
+    - attack.command-and-control
+    - attack.t1071.004
+    logsource:
+      category: dns
+    detection:
+      selection1:
+        query|startswith:
+        - aaa.stage.
+        - post.1
+      selection2:
+        query|contains: .stage.123456.
+      condition: 1 of selection*
+    falsepositives:
+    - Unknown
+    level: critical
+detection_context:
+  severity: critical
+  description: Detects suspicious DNS queries known from Cobalt Strike beacons
+  false_positives: Unknown
+  references:
+  - https://www.icebrg.io/blog/footprints-of-fin7-tracking-actor-patterns
+  - https://web.archive.org/web/20211022162145/https://www.sekoia.io/en/hunting-and-detecting-cobalt-strike/
+threat:
+  attack:
+  - technique: T1071.004
+links:
+- type: derived_from
+  target: https://github.com/SigmaHQ/sigma/blob/master/rules/network/dns/net_dns_mal_cobaltstrike.yml
+  source_format: sigma
+  source_id: 2975af79-28c4-4d2f-a951-9095f229df29
+  source_version: '2022-10-09'
+  license: https://github.com/SigmaHQ/Detection-Rule-License
+  modification: Translated into UDLF v0.3.0 by DetectionFlow; detection logic unchanged.
+- type: related
+  target: https://github.com/SigmaHQ/sigma/blob/master/rules/network/dns/net_dns_mal_cobaltstrike.yml

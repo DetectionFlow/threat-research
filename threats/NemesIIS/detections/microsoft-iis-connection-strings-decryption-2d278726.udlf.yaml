@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: 2d278726-2d57-4f1b-a1cf-dfe1166db023
+title: Microsoft IIS Connection Strings Decryption
+lifecycle: development
+metadata:
+  created_at: '2022-09-28'
+  version: 1.0.0
+  authors:
+  - Tim Rauch, Elastic (idea)
+detection_content:
+- language: sigma
+  logic:
+    title: Microsoft IIS Connection Strings Decryption
+    id: 97dbf6e2-e436-44d8-abee-4261b24d3e41
+    status: test
+    description: Detects use of aspnet_regiis to decrypt Microsoft IIS connection strings. An attacker with Microsoft IIS web server access via a webshell or alike can decrypt and dump any hardcoded connection strings, such as the MSSQL service account password using aspnet_regiis command.
+    references:
+    - https://www.elastic.co/guide/en/security/current/microsoft-iis-connection-strings-decryption.html
+    author: Tim Rauch, Elastic (idea)
+    date: '2022-09-28'
+    modified: '2022-12-30'
+    tags:
+    - attack.credential-access
+    - attack.t1003
+    logsource:
+      category: process_creation
+      product: windows
+    detection:
+      selection_name:
+      - Image|endswith: \aspnet_regiis.exe
+      - OriginalFileName: aspnet_regiis.exe
+      selection_args:
+        CommandLine|contains|all:
+        - connectionStrings
+        - ' -pdf'
+      condition: all of selection*
+    falsepositives:
+    - Unknown
+    level: high
+detection_context:
+  severity: high
+  description: Detects use of aspnet_regiis to decrypt Microsoft IIS connection strings. An attacker with Microsoft IIS web server access via a webshell or alike can decrypt and dump any hardcoded connection strings, such as the MSSQL service account password using aspnet_regiis command.
+  false_positives: Unknown
+  references:
+  - https://www.elastic.co/guide/en/security/current/microsoft-iis-connection-strings-decryption.html
+threat:
+  attack:
+  - technique: T1003
+links:
+- type: derived_from
+  target: https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_iis_connection_strings_decryption.yml
+  source_format: sigma
+  source_id: 97dbf6e2-e436-44d8-abee-4261b24d3e41
+  source_version: '2022-12-30'
+  license: https://github.com/SigmaHQ/Detection-Rule-License
+  modification: Translated into UDLF v0.3.0 by DetectionFlow; detection logic unchanged.
+- type: related
+  target: https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_iis_connection_strings_decryption.yml

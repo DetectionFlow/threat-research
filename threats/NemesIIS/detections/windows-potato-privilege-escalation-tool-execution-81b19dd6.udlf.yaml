@@ -1,0 +1,107 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: 81b19dd6-6772-46fb-b158-04ff15d368f0
+title: Windows Potato Privilege Escalation Tool Execution
+lifecycle: development
+metadata:
+  created_at: '2026-05-05'
+  version: 1.0.0
+  authors:
+  - Raven Tait, Splunk
+detection_content:
+- language: spl
+  logic: |-
+    | tstats summariesonly=false allow_old_summaries=true
+      count min(_time) as firstTime
+            max(_time) as lastTime
+
+    from datamodel=Endpoint.Processes where
+
+    Processes.original_file_name IN (
+        "*CertPotato*",
+        "*CoercedPotato*",
+        "*GenericPotato*",
+        "*GhostPotato*",
+        "*GodPotato*",
+        "*HotPotato*",
+        "*JuicyPotato*",
+        "*LocalPotato*",
+        "*LonelyPotato*",
+        "*RoguePotato*",
+        "*RottenPotato*",
+        "*SharpPotato*",
+        "*SweetPotato*"
+    )
+    OR Processes.process_path IN (
+        "*CertPotato*",
+        "*CoercedPotato*",
+        "*GenericPotato*",
+        "*GhostPotato*",
+        "*GodPotato*",
+        "*HotPotato*",
+        "*JuicyPotato*",
+        "*LocalPotato*",
+        "*LonelyPotato*",
+        "*RoguePotato*",
+        "*RottenPotato*",
+        "*SharpPotato*",
+        "*SweetPotato*"
+    )
+
+    by Processes.process Processes.vendor_product Processes.user_id Processes.process_hash
+       Processes.parent_process_name Processes.parent_process_exec Processes.action
+       Processes.dest Processes.process_current_directory Processes.process_path
+       Processes.process_integrity_level Processes.original_file_name Processes.parent_process
+       Processes.parent_process_path Processes.parent_process_guid Processes.parent_process_id
+       Processes.process_guid Processes.process_id Processes.user Processes.process_name
+
+    | `drop_dm_object_name(Processes)`
+    | `security_content_ctime(firstTime)`
+    | `security_content_ctime(lastTime)`
+    | `windows_potato_privilege_escalation_tool_execution_filter`
+  requires:
+  - type: macro
+    name: drop_dm_object_name(1)
+  - type: macro
+    name: security_content_ctime(1)
+  - type: macro
+    name: windows_potato_privilege_escalation_tool_execution_filter
+detection_context:
+  severity: medium
+  description: 'Detects execution of known Potato-family privilege escalation tools based on original file name, process name, or binary path.
+
+    A tool class that has been a dominant post-compromise privilege escalation method for over a decade and remains actively used by ransomware operators, red teams, and nation-state actors alike.
+
+    The Potato family exploits Windows token impersonation and privilege abuse to escalate from a service account, IIS worker process, or other restricted context to SYSTEM.
+
+    The core abuse chain across most variants involves tricking a SYSTEM-level process into authenticating to an attacker-controlled endpoint, capturing that authentication, and impersonating the resulting SYSTEM token to spawn an elevated process.'
+  false_positives: Some legitimate security tools or authorized pentesting software may use potato privilege escalation methods for testing purposes. Filter alerts based on approved security testing activities.
+  implementation_guidance: The detection is based on data that originates from Endpoint Detection and Response (EDR) agents. These agents are designed to provide security-related telemetry from the endpoints where the agent is installed. To implement this search, you must ingest logs that contain the process GUID, process name, and parent process. Additionally, you must ingest complete command-line executions. These logs must be processed using the appropriate Splunk Technology Add-ons that are specific to the EDR product. The logs must also be mapped to the `Processes` node of the `Endpoint` data model. Use the Splunk Common Information Model (CIM) to normalize the field names and speed up the data modeling process.
+  references:
+  - https://hideandsec.sh/books/windows-sNL/page/in-the-potato-family-i-want-them-all
+threat:
+  attack:
+  - technique: T1068
+  custom_tags:
+    escu_tags:
+    - story:Windows Privilege Escalation
+    - domain:endpoint
+    - asset:Endpoint
+    detection_type: ttp
+tests:
+- name: True Positive Test
+  framework: replay
+  attack_data:
+  - data: https://media.githubusercontent.com/media/splunk/attack_data/master/datasets/attack_techniques/T1068/snapattack/snapattack.log
+    source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+    sourcetype: XmlWinEventLog
+  expected: hit
+links:
+- type: derived_from
+  target: https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_potato_privilege_escalation_tool_execution.yml
+  source_format: escu
+  source_id: cfde2a20-3737-4760-8498-16e1e6d1672d
+  source_version: '2'
+  license: https://www.apache.org/licenses/LICENSE-2.0
+  modification: Translated into UDLF v0.3.0 by DetectionFlow; detection logic unchanged.
+- type: related
+  target: https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_potato_privilege_escalation_tool_execution.yml
