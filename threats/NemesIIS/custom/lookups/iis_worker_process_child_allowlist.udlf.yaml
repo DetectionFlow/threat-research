@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/lookup/v0.1.1.json
+id: 10014ba6-ee68-4237-ac64-3eae2079563c
+name: iis_worker_process_child_allowlist
+title: Known-benign child processes of the IIS worker process (w3wp.exe), pinned by image folder.
+metadata:
+  created_at: '2026-12-09'
+  version: 0.1.0
+  authors:
+  - Steve Cooper
+key: process_name
+columns:
+- name: process_name
+  description: Lower-case image name of the w3wp.exe child (csc.exe). The search lower-cases process_name before the lookup, so the key matches exactly.
+- name: process_path_regex
+  description: Case-insensitive, anchored PCRE the child's full image path (process_path) must match for the row to apply. Required on every row.
+- name: process_regex
+  description: Optional case-insensitive PCRE the child's command line (process) must also match; blank means any command line.
+- name: description
+  description: What the child is and why it is benign.
+data:
+  format: csv
+  file: iis_worker_process_child_allowlist.csv
+match:
+  type: exact
+  case_sensitive: false
+description: >-
+  Allowlist read by IIS Worker Process Starts an Unexpected Child Process through `| lookup
+  iis_worker_process_child_allowlist process_name AS process_name_lc OUTPUT process_path_regex process_regex`. A w3wp.exe
+  child is benign only when its lower-cased image name is a key here AND its image path matches process_path_regex AND,
+  where process_regex is set, its command line matches process_regex; everything else alerts. One row per image name
+  (alternative folders are alternatives inside the regex). The published rows cover only Windows and .NET Framework
+  children: the C# and VB.NET compilers and cvtres.exe, conhost.exe, where.exe, Windows Error Reporting and w3wp.exe
+  itself. Extend it from a 30-day baseline of your own w3wp.exe children before enabling the detection. Pinning by
+  folder means a renamed tool (gp.exe saved as conhost.exe in C:\Windows\Temp) still alerts. Add a row only for a
+  child confirmed benign with the owning team, with the narrowest folder regex that fits; never add cmd.exe,
+  powershell.exe, pwsh.exe, whoami.exe, hostname.exe, certutil.exe, net.exe, findstr.exe or appcmd.exe.

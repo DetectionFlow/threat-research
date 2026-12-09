@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/macro/v0.1.1.json
+id: a46f725e-5709-4464-8a0f-0eb825a8b801
+name: executable_run_from_temp_or_public_folder_in_iis_app_pool_context_filter
+title: Filter macro to suppress known false positives from the Executable Run from Temp or Public Folder in IIS App-Pool Context detection.
+metadata:
+  created_at: '2026-12-09'
+  version: 0.1.0
+  authors:
+  - Steve Cooper
+language: spl
+definition: search *
+description: >-
+  Filter macro for Executable Run from Temp or Public Folder in IIS App-Pool Context. Applied after the stats and
+  ctime conversions, so exclusions can key on dest, user (SubjectDomainName\SubjectUserName), user_sid,
+  parent_process_name, parent_process_path, process_name, process_path, process or process_id. Empty as published.
+  Add a confirmed benign source narrowly (dest + process_path + parent_process_name), never by folder or account
+  alone.

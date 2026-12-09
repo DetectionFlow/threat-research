@@ -1,0 +1,122 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: 652fff1b-1329-4e88-91f4-3e8d805eac64
+title: IIS Worker Process Starts the VB.NET Compiler
+lifecycle: development
+metadata:
+  created_at: '2026-12-09'
+  version: 0.1.0
+  authors:
+  - Steve Cooper
+detection_content:
+- language: spl
+  description: Splunk CIM Endpoint.Processes (Windows Security 4688 with command line, or Sysmon Event ID 1)
+  logic: |
+    | tstats `security_content_summariesonly` count min(_time) as firstTime max(_time) as lastTime from datamodel=Endpoint.Processes where Processes.parent_process_name=w3wp.exe Processes.process_name=vbc.exe by Processes.dest Processes.user Processes.parent_process_name Processes.parent_process Processes.parent_process_id Processes.process_name Processes.process_path Processes.process Processes.process_id
+    | `drop_dm_object_name(Processes)`
+    | `security_content_ctime(firstTime)`
+    | `security_content_ctime(lastTime)`
+    | `iis_worker_process_starts_the_vb_net_compiler_filter`
+  requires:
+  - type: macro
+    name: security_content_summariesonly
+  - type: macro
+    name: drop_dm_object_name(1)
+  - type: macro
+    name: security_content_ctime(1)
+  - type: macro
+    name: iis_worker_process_starts_the_vb_net_compiler_filter
+detection_context:
+  severity: high
+  description: >-
+    Alerts when the IIS worker process (w3wp.exe) starts the VB.NET compiler (vbc.exe). NemesIIS (CVE-2026-142748)
+    makes ASP.NET compile a page it should never serve: the exploit path walks out of the site into
+    C:\Windows\WinSxS\*aspnet_webadmin*\default.aspx, which has no language declaration and so compiles as VB.NET,
+    and smuggles VB.NET code (Shared Sub New, #Const blocks) into it. The worker starts vbc.exe, twice per compile in
+    the public exploit, before any command runs. This is the one endpoint signal from the exploit itself, and it
+    fires even when the payload stays in-process and starts no further child. Most modern ASP.NET sites are C#, so
+    w3wp.exe normally starts csc.exe, not vbc.exe.
+  false_positives: >-
+    Sites with VB.NET pages (legacy WebForms applications, some vendor products) compile them with vbc.exe on the
+    first request after each deployment or application pool recycle, often several times within a few seconds, so
+    the exploit's pair of compiles does not separate them. The command line does not help either: benign and exploit
+    compiles both look like `vbc.exe /noconfig @"...\Temporary ASP.NET Files\root\<hash>\<hash>\<rand>.cmdline"`.
+    Baseline w3wp.exe -> vbc.exe over 30 days before enabling, confirm each source with the site owner, and add the
+    application pool name, exactly, to the filter macro. An exploit against an excluded pool is then missed by this
+    rule.
+  implementation_guidance: >-
+    Requires process creation with command line on the IIS hosts, mapped to the CIM Endpoint.Processes data model
+    (Windows Security Event ID 4688 with "Include command line in process creation events" enabled, or Sysmon Event
+    ID 1). The ESCU macros security_content_summariesonly, drop_dm_object_name and security_content_ctime must be
+    installed. Processes.user usually holds the application pool name (IIS APPPOOL\<pool>) or the machine account for
+    pools that run as NETWORK SERVICE, so the filter macro can exclude pools by user. Schedule hourly as a TTP with
+    risk on dest, throttled per dest and user for one hour so the exploit's pair of compiles raises one alert.
+  investigation_guidance: >-
+    1) Identify the application pool (user) and site on dest, and whether it is expected to contain VB.NET pages. A
+    pool that has never compiled VB.NET doing so, especially on an internet-facing server, is likely NemesIIS
+    exploitation.
+    2) Isolate the host before any reboot or patching, so memory and temporary files are preserved.
+    3) Preserve the IIS logs (request paths with %E2%80%9D, %E2%80%A8, (X(A)), /.../, WinSxS or aspnet_webadmin,
+    default.aspx, long padding, and later GETs for o_XXXXXX.txt with no User-Agent) and every C:\Windows\TEMP\o_*.txt
+    file. Check Temporary ASP.NET Files for the compiled App_Web_*.vb sources near the alert time.
+    4) Hunt follow-on activity from the same w3wp.exe (parent_process_id): any other child process, files written to
+    C:\Windows\Temp, webshells in the web roots, new local accounts, scheduled tasks and new IIS modules.
+    5) Rotate the application pool identity credentials and the ASP.NET machine keys for every site on the host, and
+    verify the 8 December 2026 .NET Framework security update is installed and the host restarted.
+  attack_procedures: |-
+    GET /:",1)%E2%80%A8.../(X(A))/.../Windows/WinSxS/*aspnet_webadmin_b03f5f7f11d50a3a*/default.aspx (VB.NET payload: Shared Sub New ... #Const P=1)
+    w3wp.exe -ap "DefaultAppPool" -> vbc.exe /noconfig @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files\root\<hash>\<hash>\<rand>.cmdline"   (twice per compile)
+  references:
+  - https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet
+  - https://www.slcyber.io/research/nemesiis-writeup
+  - https://www.vulncheck.com/blog/cve-2026-142748-nemesiis
+  - https://attack.mitre.org/techniques/T1190/
+  - https://attack.mitre.org/techniques/T1505/003/
+threat:
+  attack_version: '19'
+  attack:
+  - technique: T1190
+    tactics:
+    - Initial Access
+  - technique: T1505
+    tactics:
+    - Persistence
+  cve:
+  - CVE-2026-142748
+  custom_tags:
+    attack_subtechniques:
+    - T1505.003
+    detection_type: ttp
+    threat: NemesIIS
+    known_gaps:
+    - Application pools excluded in the filter macro are not covered; the unexpected-child and temp-folder rules cover them once the payload starts a process.
+    - A payload compiled as C# (csc.exe) instead of VB.NET is not matched; csc.exe is a normal w3wp.exe child.
+    - Events whose parent process name was not recorded are missed.
+tests:
+- name: Exploit compile under the default application pool
+  framework: synthetic
+  log:
+    parent_process_name: w3wp.exe
+    parent_process: c:\windows\system32\inetsrv\w3wp.exe -ap "DefaultAppPool"
+    process_name: vbc.exe
+    process_path: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\vbc.exe
+    process: vbc.exe /noconfig @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files\root\5f2a1c3b\8d7e6f90\abcd1234.cmdline"
+    user: IIS APPPOOL\DefaultAppPool
+  expected: hit
+- name: C# compile by the IIS worker must not fire
+  framework: synthetic
+  log:
+    parent_process_name: w3wp.exe
+    process_name: csc.exe
+    process_path: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
+    user: IIS APPPOOL\DefaultAppPool
+  expected: miss
+links:
+- type: related
+  target: 5a3e4442-c678-48ac-9a46-5729dac26cd4
+- type: related
+  target: 3d8ba4fe-c751-44da-be28-1ba7bc266889
+changelog:
+- date: '2026-12-09'
+  version: 0.1.0
+  author: Steve Cooper
+  summary: Initial version.

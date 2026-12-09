@@ -1,0 +1,9 @@
+process_name,process_path_regex,process_regex,description
+csc.exe,(?i)^(c:\\windows\\microsoft\.net\\framework(64)?\\v[0-9.]+\\csc\.exe|.+\\bin\\roslyn\\csc\.exe)$,,ASP.NET dynamic compilation (C#): .NET Framework csc or the site's Roslyn bin\roslyn csc
+vbc.exe,(?i)^(c:\\windows\\microsoft\.net\\framework(64)?\\v[0-9.]+\\vbc\.exe|.+\\bin\\roslyn\\vbc\.exe)$,,ASP.NET dynamic compilation (VB.NET); alerted separately by IIS Worker Process Starts the VB.NET Compiler
+cvtres.exe,(?i)^c:\\windows\\microsoft\.net\\framework(64)?\\v[0-9.]+\\cvtres\.exe$,,ASP.NET compilation resource converter
+conhost.exe,(?i)^c:\\windows\\system32\\conhost\.exe$,,Console host for console children
+where.exe,(?i)^c:\\windows\\(system32|syswow64)\\where\.exe$,,where.exe lookups by web applications
+werfault.exe,(?i)^c:\\windows\\(system32|syswow64)\\werfault\.exe$,,Windows Error Reporting on worker crash
+wermgr.exe,(?i)^c:\\windows\\(system32|syswow64)\\wermgr\.exe$,,Windows Error Reporting manager
+w3wp.exe,(?i)^c:\\windows\\(system32|syswow64)\\inetsrv\\w3wp\.exe$,,w3wp.exe recorded as its own child (worker recycle)
