@@ -2,24 +2,18 @@
 
 DetectionFlow threat research.
 
-- `detections/` - detections in [UDLF](https://github.com/DetectionFlow/udlf-schema) format, each with
-  SPL, Elastic, CrowdStrike CQL, Sentinel KQL and Google SecOps YARA-L variants
-- `threats/` - detection packs organised by threat: [NemesIIS (CVE-2026-142748)](threats/NemesIIS/)
+- `threats/` - detection packs organised by threat, in [UDLF](https://github.com/DetectionFlow/udlf-schema) format
 - `logging_configs/` - logging configurations optimised for threat detection ([auditd](logging_configs/auditd/),
   [Sysmon for Linux](logging_configs/sysmon/))
 
-## Detections
+## Threats
 
-| Detection | Threat | Severity |
+| Threat | Detections | What it covers |
 |---|---|---|
-| [PHP Memory Exhaustion Before Script Execution](detections/application/php-preparse-oom-fatal.udlf.yaml) | PHP2Shell | Medium |
-| [PHP Memory Exhaustion Before Script Execution - Burst](detections/application/php-preparse-oom-burst.udlf.yaml) | PHP2Shell | High |
-| [PHP Session Decode Failure](detections/application/php-session-decode-failure.udlf.yaml) | PHP2Shell | Medium |
-| [PHP Memory Exhaustion Followed By Session Decode Failure](detections/application/php-oom-then-session-decode.udlf.yaml) | PHP2Shell | High |
-
-Queries target each platform's default onboarding for Apache and nginx error logs. Where no default
-exists, a named placeholder is used. See `implementation_guidance` in each detection.
+| [NemesIIS (CVE-2026-142748)](threats/NemesIIS/) | 18 | Post-exploitation on IIS servers running classic ASP.NET |
+| [PHP2Shell](threats/PHP2Shell/) | 4 | PHP memory exhaustion and session decode failures in Apache and nginx error logs |
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Detections translated from open-source projects keep their upstream licence, stated in
+each threat's README and in the detection's `links`.
