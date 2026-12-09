@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/macro/v0.1.1.json
+id: 35859933-32ac-4d48-85cd-adea875f88cc
+name: iis_worker_process_starts_an_unexpected_child_process_filter
+title: Filter macro to suppress known false positives from the IIS Worker Process Starts an Unexpected Child Process detection.
+metadata:
+  created_at: '2026-12-09'
+  version: 0.1.0
+  authors:
+  - Steve Cooper
+language: spl
+definition: search *
+description: >-
+  Filter macro for IIS Worker Process Starts an Unexpected Child Process. Applied after the allowlist and the ctime
+  conversions, so exclusions can key on dest, user (the IIS application pool name), parent_process, process_name,
+  process_path, process, process_id, firstTime or lastTime. Empty as published: benign w3wp.exe children belong in
+  the iis_worker_process_child_allowlist lookup, pinned by image name and folder. Use this macro only for a one-off
+  host-scoped exclusion (dest + process_path + process), never for a bare process name.

@@ -1,0 +1,176 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: 5a3e4442-c678-48ac-9a46-5729dac26cd4
+title: IIS Worker Process Starts an Unexpected Child Process
+lifecycle: development
+metadata:
+  created_at: '2026-12-09'
+  version: 0.1.0
+  authors:
+  - Steve Cooper
+detection_content:
+- language: spl
+  description: Splunk CIM Endpoint.Processes (Windows Security 4688 with command line, or Sysmon Event ID 1) with the iis_worker_process_child_allowlist lookup
+  logic: |
+    | tstats `security_content_summariesonly` count min(_time) as firstTime max(_time) as lastTime from datamodel=Endpoint.Processes where Processes.parent_process_name=w3wp.exe by Processes.dest Processes.user Processes.parent_process_name Processes.parent_process Processes.parent_process_id Processes.process_name Processes.process_path Processes.process Processes.process_id
+    | `drop_dm_object_name(Processes)`
+    | eval process_name_lc=lower(process_name), process_path_known=if(isnull(process_path) OR in(process_path, "null", "unknown", ""), 0, 1)
+    | lookup iis_worker_process_child_allowlist process_name AS process_name_lc OUTPUT process_path_regex process_regex
+    | where isnull(process_path_regex) OR (process_path_known=1 AND NOT match(process_path, process_path_regex)) OR (len(coalesce(process_regex, ""))>0 AND NOT match(coalesce(process, ""), process_regex))
+    | fields - process_name_lc process_path_known process_path_regex process_regex
+    | `security_content_ctime(firstTime)`
+    | `security_content_ctime(lastTime)`
+    | `iis_worker_process_starts_an_unexpected_child_process_filter`
+  requires:
+  - type: macro
+    name: security_content_summariesonly
+  - type: macro
+    name: drop_dm_object_name(1)
+  - type: macro
+    name: security_content_ctime(1)
+  - type: macro
+    name: iis_worker_process_starts_an_unexpected_child_process_filter
+  - type: lookup
+    name: iis_worker_process_child_allowlist
+detection_context:
+  severity: high
+  description: >-
+    Alerts when the IIS worker process (w3wp.exe) starts any child that is not on an allowlist of known-benign
+    children. Each allowlist row pins the child's image name to its expected folder with an anchored regex, and
+    optionally to its command line, so a renamed tool in the wrong folder (gp.exe saved as conhost.exe in
+    C:\Windows\Temp) still alerts. IIS worker processes rarely start shells, discovery tools or download tools, so this
+    is the catch-all for the NemesIIS (CVE-2026-142748) hands-on-keyboard stage: whoami.exe and hostname.exe started
+    directly by w3wp.exe, cmd.exe /c ... > C:\Windows\TEMP\o_XXXXXX.txt, certutil.exe downloads, gp.exe (GodPotato),
+    XMRig, NukeRAT, findstr.exe credential searches and appcmd.exe module installs.
+  false_positives: >-
+    Every environment has its own benign w3wp.exe children, and the published allowlist holds only the Windows and
+    .NET Framework ones. Before enabling, baseline w3wp.exe children over 30 days and add a row for each confirmed
+    benign child with the narrowest folder regex that fits. Common sources: image processing tools started by a CMS
+    (ImageMagick, jpegtran, pngquant), PDF and report renderers, headless browsers, vendor helper executables and
+    ASP.NET Core out-of-process hosting (dotnet.exe). Never add shells, script hosts or LOLBins (cmd.exe,
+    powershell.exe, pwsh.exe, whoami.exe, hostname.exe, certutil.exe, net.exe, findstr.exe, appcmd.exe).
+  implementation_guidance: >-
+    Requires process creation with command line on the IIS hosts, mapped to the CIM Endpoint.Processes data model
+    (Windows Security Event ID 4688 with command line, or Sysmon Event ID 1), the ESCU macros
+    security_content_summariesonly, drop_dm_object_name and security_content_ctime, and the
+    iis_worker_process_child_allowlist lookup (CSV with process_name, process_path_regex, process_regex,
+    description). The search lower-cases process_name before the lookup, so keys must be lower case. When
+    process_path is missing from an event the folder pin cannot apply and an allowlisted name passes on its name
+    alone. Schedule hourly as a TTP with risk on dest, throttled per dest and process_name for one hour. Give the
+    lookup an owner on the web platform team, so new benign children are added before they page.
+  investigation_guidance: >-
+    1) Read the child (process_name, process_path, process) and the application pool (user). cmd.exe redirecting to
+    C:\Windows\TEMP\o_XXXXXX.txt, cmd /c echo NEMESIIS-RCE:<token>, whoami/hostname/ipconfig/tasklist/netstat/net
+    user/route print, set /a 12345678-1, certutil -urlcache, gp.exe, findstr connectionString/machineKey and appcmd
+    install module are NemesIIS operator activity.
+    2) Isolate the host before any reboot or patching, so memory and temporary files are preserved.
+    3) Preserve the IIS logs and every C:\Windows\TEMP\o_*.txt file.
+    4) Hunt follow-on activity: other children of the same w3wp.exe (parent_process_id), a vbc.exe compile just
+    before it, dropped files, executables run from temp folders, webshells, new local accounts, scheduled tasks and
+    new IIS modules.
+    5) Rotate the application pool identity credentials and the ASP.NET machine keys for every site on the host, and
+    verify the 8 December 2026 .NET Framework security update is installed and the host restarted.
+  attack_procedures: |-
+    w3wp.exe -> whoami.exe / HOSTNAME.EXE                                     (direct, no cmd)
+    w3wp.exe -> cmd.exe /c whoami > C:\Windows\TEMP\o_ab12cd.txt 2>&1
+    w3wp.exe -> cmd.exe /c echo NEMESIIS-RCE:<token> & whoami
+    w3wp.exe -> cmd.exe /c certutil -urlcache -split -f https://.../GodPotato-NET4.exe C:\Windows\Temp\gp.exe
+    w3wp.exe -> cmd.exe /c findstr /si /i /m "connectionString AWS_ACCESS_KEY_ID machineKey" C:\inetpub\wwwroot\*
+    w3wp.exe -> C:\Windows\Temp\conhost.exe                                    (renamed tool outside System32)
+  references:
+  - https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet
+  - https://www.slcyber.io/research/nemesiis-writeup
+  - https://www.vulncheck.com/blog/cve-2026-142748-nemesiis
+  - https://attack.mitre.org/techniques/T1505/003/
+  - https://attack.mitre.org/techniques/T1059/003/
+  - https://attack.mitre.org/techniques/T1033/
+  - https://attack.mitre.org/techniques/T1105/
+threat:
+  attack_version: '19'
+  attack:
+  - technique: T1505
+    tactics:
+    - Persistence
+  - technique: T1059
+    tactics:
+    - Execution
+  - technique: T1033
+    tactics:
+    - Discovery
+  - technique: T1105
+    tactics:
+    - Command and Control
+  cve:
+  - CVE-2026-142748
+  custom_tags:
+    attack_subtechniques:
+    - T1505.003
+    - T1059.003
+    detection_type: ttp
+    threat: NemesIIS
+    known_gaps:
+    - Only direct w3wp.exe children are seen (no grandparent in the data model); tools started by cmd.exe are covered by the cmd.exe child itself and by the temp-folder execution rule.
+    - Events whose parent process name was not recorded are missed.
+    - When process_path is missing an allowlisted image name passes on its name alone.
+    - In-process payloads that start no child process are invisible to process-tree rules.
+    - vbc.exe is allowlisted because a separate rule alerts on it.
+tests:
+- name: cmd.exe loader command under w3wp.exe
+  framework: synthetic
+  log:
+    parent_process_name: w3wp.exe
+    process_name: cmd.exe
+    process_path: C:\Windows\System32\cmd.exe
+    process: cmd.exe /c whoami > C:\Windows\TEMP\o_ab12cd.txt 2>&1
+  expected: hit
+- name: whoami.exe started directly by w3wp.exe
+  framework: synthetic
+  log:
+    parent_process_name: w3wp.exe
+    process_name: whoami.exe
+    process_path: C:\Windows\System32\whoami.exe
+    process: whoami
+  expected: hit
+- name: Renamed tool in a temp folder (conhost.exe outside System32)
+  framework: synthetic
+  log:
+    parent_process_name: w3wp.exe
+    process_name: conhost.exe
+    process_path: C:\Windows\Temp\conhost.exe
+    process: conhost.exe
+  expected: hit
+- name: GodPotato under w3wp.exe
+  framework: synthetic
+  log:
+    parent_process_name: w3wp.exe
+    process_name: gp.exe
+    process_path: C:\Windows\Temp\gp.exe
+    process: gp.exe -cmd "cmd /c whoami"
+  expected: hit
+- name: Console host in System32 must not fire
+  framework: synthetic
+  log:
+    parent_process_name: w3wp.exe
+    process_name: conhost.exe
+    process_path: C:\Windows\System32\conhost.exe
+    process: \??\C:\Windows\system32\conhost.exe 0xffffffff -ForceV1
+  expected: miss
+- name: ASP.NET C# compile must not fire
+  framework: synthetic
+  log:
+    parent_process_name: w3wp.exe
+    process_name: csc.exe
+    process_path: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
+    process: '"csc.exe" /noconfig /fullpaths @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\Temporary ASP.NET Files\root\15c0aea6\fcf86ffe\yiqfmxjh.cmdline"'
+  expected: miss
+links:
+- type: related
+  target: 652fff1b-1329-4e88-91f4-3e8d805eac64
+- type: related
+  target: ca476b00-fc19-471a-9fa3-c8bf0e0e5aa2
+- type: related
+  target: 3d8ba4fe-c751-44da-be28-1ba7bc266889
+changelog:
+- date: '2026-12-09'
+  version: 0.1.0
+  author: Steve Cooper
+  summary: Initial version.

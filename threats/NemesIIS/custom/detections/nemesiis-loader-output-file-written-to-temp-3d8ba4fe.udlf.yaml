@@ -1,0 +1,131 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: 3d8ba4fe-c751-44da-be28-1ba7bc266889
+title: NemesIIS Loader Output File Written to Temp
+lifecycle: development
+metadata:
+  created_at: '2026-12-09'
+  version: 0.1.0
+  authors:
+  - Steve Cooper
+detection_content:
+- language: kql
+  description: Microsoft Defender XDR advanced hunting, DeviceFileEvents (NRT-compatible)
+  logic: |
+    DeviceFileEvents
+    | where ActionType in ("FileCreated", "FileModified")
+    | where FileName matches regex "(?i)^o_[a-z0-9]{6}\\.txt$"
+    | where FolderPath contains "\\Temp\\"
+    | project Timestamp, DeviceId, DeviceName, ReportId, ActionType, FileName, FolderPath, SHA256, InitiatingProcessAccountDomain, InitiatingProcessAccountName, InitiatingProcessAccountSid, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessId, InitiatingProcessParentFileName
+detection_context:
+  severity: high
+  description: >-
+    Alerts when a file named o_ plus six letters or digits plus .txt (for example o_ab12cd.txt) is created or modified
+    in any \Temp\ folder, whatever process writes it. The public NemesIIS (CVE-2026-142748) loader runs each operator
+    command as `cmd.exe /c <command> > C:\Windows\TEMP\o_XXXXXX.txt 2>&1` from the IIS worker process and then reads
+    the output back over HTTP (GET o_XXXXXX.txt). The output file is the loader's own artefact: it appears once per
+    command the operator runs, even when the command itself is an ordinary binary that process rules allow. The name
+    is matched with an anchored, case-insensitive regex (^o_[a-z0-9]{6}\.txt$), so longer or shorter names do not
+    match. The writer is not restricted, because cmd.exe redirection, a renamed shell or an in-process write from
+    w3wp.exe can all create the file.
+  false_positives: >-
+    Rare. An application or installer that happens to write six-character o_*.txt scratch files to a temp folder
+    would match. Confirm the writing process and its parent; exclude a confirmed benign writer narrowly (device +
+    InitiatingProcessFileName + folder), never by file name alone.
+  implementation_guidance: >-
+    Requires Microsoft Defender for Endpoint file telemetry (DeviceFileEvents) on the IIS hosts. Suitable for a
+    near-real-time custom detection: one table, no joins, no comments, no Timestamp filter, and the regex is written
+    as an escaped string literal. It returns Timestamp, DeviceId and ReportId, so alerts carry the device and process
+    tree. FolderPath in DeviceFileEvents is the full path including the file name, so `contains "\\Temp\\"` matches
+    C:\Windows\Temp\, C:\Windows\TEMP\ and any user or service-profile AppData\Local\Temp\. If the tenant refuses NRT
+    for the rule, schedule it hourly; the logic is unchanged.
+  investigation_guidance: >-
+    Treat a match on an IIS host as likely NemesIIS exploitation until shown otherwise.
+    1) Read the writer: InitiatingProcessFileName/CommandLine (cmd.exe /c ... > C:\Windows\TEMP\o_XXXXXX.txt 2>&1) and
+    its parent (w3wp.exe and the application pool in the -ap argument). The command inside the cmd line is what the
+    operator ran (whoami, hostname, set /a 12345678-1, tasklist, net user, certutil, findstr connectionString/machineKey).
+    2) Isolate the host before any reboot or patching, so memory and the Temp folder are preserved.
+    3) Preserve the IIS logs (W3SVC*, looking for GET requests for o_XXXXXX.txt and paths containing %E2%80%9D /
+    %E2%80%A8 / (X(A)) / WinSxS aspnet_webadmin default.aspx) and every C:\Windows\TEMP\o_*.txt file.
+    4) Hunt follow-on activity: other o_*.txt files, webshells (.aspx/.ashx/.asmx in the web roots), new local
+    accounts, scheduled tasks, new IIS modules (appcmd install/add module, applicationHost.config changes), gp.exe or
+    other binaries in C:\Windows\Temp, outbound connections from cmd/certutil/powershell under w3wp.exe.
+    5) Rotate the application pool identity credentials and the ASP.NET machine keys (validationKey/decryptionKey) for
+    every site on the host, and verify the 8 December 2026 .NET Framework security update is installed and the host
+    restarted.
+  attack_procedures: |-
+    w3wp.exe -> cmd.exe /c whoami > C:\Windows\TEMP\o_ab12cd.txt 2>&1
+    w3wp.exe -> cmd.exe /c set /a 12345678-1 > C:\Windows\TEMP\o_k3x9q1.txt 2>&1
+    w3wp.exe -> cmd.exe /c findstr /si /i /m "connectionString machineKey" C:\inetpub\wwwroot\* > C:\Windows\TEMP\o_7hz2mm.txt 2>&1
+  references:
+  - https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet
+  - https://www.slcyber.io/research/nemesiis-writeup
+  - https://www.vulncheck.com/blog/cve-2026-142748-nemesiis
+  - https://attack.mitre.org/techniques/T1059/003/
+  - https://attack.mitre.org/techniques/T1505/003/
+  - https://attack.mitre.org/techniques/T1190/
+threat:
+  attack_version: '19'
+  attack:
+  - technique: T1059
+    tactics:
+    - Execution
+  - technique: T1505
+    tactics:
+    - Persistence
+  cve:
+  - CVE-2026-142748
+  custom_tags:
+    attack_subtechniques:
+    - T1059.003
+    - T1505.003
+    detection_type: ttp
+    threat: NemesIIS
+    known_gaps:
+    - Defender for Endpoint only.
+    - A modified loader that names its output file differently, writes outside a \Temp\ folder or returns output in the HTTP response is not matched; the unexpected-child rule covers the command execution itself.
+tests:
+- name: Loader output file written by cmd.exe under w3wp.exe
+  framework: synthetic
+  log:
+    ActionType: FileCreated
+    FileName: o_ab12cd.txt
+    FolderPath: C:\Windows\TEMP\o_ab12cd.txt
+    InitiatingProcessFileName: cmd.exe
+    InitiatingProcessParentFileName: w3wp.exe
+  expected: hit
+- name: Upper-case name still matches
+  framework: synthetic
+  log:
+    ActionType: FileCreated
+    FileName: O_AB12CD.TXT
+    FolderPath: C:\Windows\Temp\O_AB12CD.TXT
+    InitiatingProcessFileName: cmd.exe
+  expected: hit
+- name: Five-character name must not fire
+  framework: synthetic
+  log:
+    ActionType: FileCreated
+    FileName: o_ab12c.txt
+    FolderPath: C:\Windows\Temp\o_ab12c.txt
+    InitiatingProcessFileName: cmd.exe
+  expected: miss
+- name: Backup copy with extra extension must not fire
+  framework: synthetic
+  log:
+    ActionType: FileCreated
+    FileName: o_ab12cd.txt.bak
+    FolderPath: C:\Windows\Temp\o_ab12cd.txt.bak
+    InitiatingProcessFileName: cmd.exe
+  expected: miss
+links:
+- type: related
+  target: 652fff1b-1329-4e88-91f4-3e8d805eac64
+- type: related
+  target: 5a3e4442-c678-48ac-9a46-5729dac26cd4
+- type: related
+  target: 183d54b2-1427-44a4-8dc3-169275fcb581
+changelog:
+- date: '2026-12-09'
+  version: 0.1.0
+  author: Steve Cooper
+  summary: Initial version.

@@ -1,0 +1,159 @@
+# yaml-language-server: $schema=https://detectionflow.com/schemas/udlf/v0.4.0.json
+id: ca476b00-fc19-471a-9fa3-c8bf0e0e5aa2
+title: Executable Run from Temp or Public Folder in IIS App-Pool Context
+lifecycle: development
+metadata:
+  created_at: '2026-12-09'
+  version: 0.1.0
+  authors:
+  - Steve Cooper
+detection_content:
+- language: spl
+  description: Raw Windows Security Event ID 4688 (Splunk Add-on for Microsoft Windows, XML rendering); the CIM data model has no creator-account fields, so the raw Subject fields are used
+  logic: |
+    `wineventlog_security` EventCode=4688 (SubjectUserSid="S-1-5-82-*" OR SubjectDomainName="IIS APPPOOL" OR SubjectUserSid="S-1-5-20" OR ParentProcessName="*\\w3wp.exe") (NewProcessName="C:\\Windows\\Temp\\*" OR NewProcessName="C:\\ProgramData\\*" OR NewProcessName="C:\\PROGRA~3\\*" OR NewProcessName="C:\\Users\\Public\\*" OR NewProcessName="*\\AppData\\Local\\Temp\\*")
+    | eval process_path=NewProcessName, process_name=replace(NewProcessName,"^.*\\\\",""), process=CommandLine, process_id=NewProcessId, parent_process_path=ParentProcessName, parent_process_name=replace(ParentProcessName,"^.*\\\\",""), parent_process_id=ProcessId, user=SubjectDomainName."\\".SubjectUserName, user_sid=SubjectUserSid
+    | fillnull value="unknown" dest user user_sid parent_process_name parent_process_path parent_process_id process_name process_path process process_id
+    | stats count min(_time) as firstTime max(_time) as lastTime by dest user user_sid parent_process_name parent_process_path parent_process_id process_name process_path process process_id
+    | `security_content_ctime(firstTime)`
+    | `security_content_ctime(lastTime)`
+    | `executable_run_from_temp_or_public_folder_in_iis_app_pool_context_filter`
+  requires:
+  - type: macro
+    name: wineventlog_security
+  - type: macro
+    name: security_content_ctime(1)
+  - type: macro
+    name: executable_run_from_temp_or_public_folder_in_iis_app_pool_context_filter
+detection_context:
+  severity: high
+  description: >-
+    Alerts when a program whose image is in C:\Windows\Temp\, C:\ProgramData\ (also as the 8.3 name C:\PROGRA~3\),
+    C:\Users\Public\ or any \AppData\Local\Temp\ folder is started in an IIS web context. Web context is any of: the
+    process was created by an IIS APPPOOL virtual account (4688 SubjectUserSid S-1-5-82-* or SubjectDomainName
+    "IIS APPPOOL"); it was created by NETWORK SERVICE (SubjectUserSid S-1-5-20), a common application pool identity;
+    or its parent is w3wp.exe. Because the 4688 Subject is the creating process's token, a tool started by a cmd.exe
+    that w3wp.exe started still carries the pool identity, so the NemesIIS (CVE-2026-142748) chain w3wp.exe ->
+    cmd.exe -> C:\Windows\Temp\gp.exe (GodPotato, privilege escalation to SYSTEM), the XMRig miner started from a
+    downloaded .bat, and NukeRAT started from ProgramData or Public all match. Legitimate IIS worker children
+    normally run from the .NET Framework folder, System32 or the site's own folders, not from these.
+  false_positives: >-
+    Possible: a web application or pool-hosted service that extracts and runs a helper from a temp folder
+    (self-updating components, installers started from a web admin page, report renderers that unpack to %TEMP%), or
+    a non-IIS Windows service running as NETWORK SERVICE that runs a helper from ProgramData. The NETWORK SERVICE
+    branch is the noisiest part; if no application pool on your servers runs as NETWORK SERVICE, remove
+    SubjectUserSid="S-1-5-20" from the search. Exclude a confirmed benign source narrowly in the filter macro (dest +
+    process_path + parent_process_name), never by folder or account alone.
+  implementation_guidance: >-
+    Requires Windows Security Event ID 4688 with "Include command line in process creation events" enabled on the IIS
+    hosts, collected with the Splunk Add-on for Microsoft Windows (XML rendering, which provides SubjectUserSid,
+    SubjectDomainName, NewProcessName, ParentProcessName and CommandLine) and the ESCU macros wineventlog_security
+    and security_content_ctime. The search reads the raw events, not the CIM Endpoint.Processes data model, because
+    the data model has no creating-account domain or SID and no grandparent, so it cannot express the application
+    pool context of a grandchild of w3wp.exe. Check before enabling that SubjectDomainName and SubjectUserSid are
+    populated for processes started under w3wp.exe on your data. Schedule hourly as a TTP with risk on dest, throttled
+    per dest and process_name for one hour; leave the time range to the schedule. The equivalent Defender for
+    Endpoint query matches DeviceProcessEvents where AccountDomain or InitiatingProcessAccountDomain is "IIS APPPOOL",
+    or InitiatingProcessFileName or InitiatingProcessParentFileName is w3wp.exe, with the same folders.
+  investigation_guidance: >-
+    1) Read the process (process_path, process), its parent (parent_process_name/path) and the creating identity
+    (user, user_sid). gp.exe or any *Potato* name, xmrig, a random short name in C:\Windows\Temp, or a parent of
+    cmd.exe / certutil.exe / powershell.exe under an application pool is likely NemesIIS post-exploitation.
+    2) Isolate the host before any reboot or patching, so memory and the dropped binary are preserved.
+    3) Preserve the IIS logs and every C:\Windows\TEMP\o_*.txt file (the loader writes each command's output there),
+    and collect the binary from process_path.
+    4) Hunt follow-on activity: SYSTEM processes started by the binary (potato escalation), outbound connections
+    (mining pools, kaquanhao.oss-cn-hongkong.aliyuncs.com for NukeRAT), webshells in the web roots, new local
+    accounts, scheduled tasks and new IIS modules.
+    5) Rotate the application pool identity credentials and the ASP.NET machine keys for every site on the host, and
+    verify the 8 December 2026 .NET Framework security update is installed and the host restarted.
+  attack_procedures: |-
+    w3wp.exe -> cmd.exe /c C:\Windows\Temp\gp.exe -cmd "cmd /c whoami"        (gp.exe created by IIS APPPOOL\<pool> or NETWORK SERVICE)
+    w3wp.exe -> cmd.exe /c C:\ProgramData\x.bat -> C:\ProgramData\xmrig\xmrig.exe -o pool:3333
+    w3wp.exe -> C:\Users\Public\n.exe                                         (NukeRAT implant)
+  references:
+  - https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet
+  - https://www.slcyber.io/research/nemesiis-writeup
+  - https://www.vulncheck.com/blog/cve-2026-142748-nemesiis
+  - https://attack.mitre.org/techniques/T1204/002/
+  - https://attack.mitre.org/techniques/T1068/
+  - https://attack.mitre.org/techniques/T1496/
+threat:
+  attack_version: '19'
+  attack:
+  - technique: T1204
+    tactics:
+    - Execution
+  - technique: T1068
+    tactics:
+    - Privilege Escalation
+  - technique: T1496
+    tactics:
+    - Impact
+  cve:
+  - CVE-2026-142748
+  custom_tags:
+    attack_subtechniques:
+    - T1204.002
+    detection_type: ttp
+    threat: NemesIIS
+    known_gaps:
+    - Application pools running as SYSTEM are covered only for direct w3wp.exe children; a binary started by cmd.exe under them is created by SYSTEM, which is too noisy to include. A Defender rule on the w3wp.exe grandparent covers it.
+    - The NETWORK SERVICE branch also matches non-IIS services running as NETWORK SERVICE.
+    - Executables run from other writable folders (the web root, D:\, C:\Windows\Tasks, C:\PerfLogs) are not matched; the unexpected-child rule still sees direct w3wp.exe children there.
+    - ProgramData's 8.3 alias is matched as C:\PROGRA~3\ only.
+tests:
+- name: GodPotato run from Windows Temp by cmd.exe under an application pool
+  framework: synthetic
+  log:
+    EventCode: 4688
+    SubjectUserSid: S-1-5-82-3006700770-424185619-1745488364-794895919-4004696415
+    SubjectDomainName: IIS APPPOOL
+    SubjectUserName: DefaultAppPool
+    ParentProcessName: C:\Windows\System32\cmd.exe
+    NewProcessName: C:\Windows\Temp\gp.exe
+    CommandLine: C:\Windows\Temp\gp.exe -cmd "cmd /c whoami"
+  expected: hit
+- name: NukeRAT implant started directly by w3wp.exe from Users\Public
+  framework: synthetic
+  log:
+    EventCode: 4688
+    SubjectUserSid: S-1-5-18
+    SubjectDomainName: NT AUTHORITY
+    SubjectUserName: SYSTEM
+    ParentProcessName: C:\Windows\System32\inetsrv\w3wp.exe
+    NewProcessName: C:\Users\Public\n.exe
+    CommandLine: C:\Users\Public\n.exe
+  expected: hit
+- name: Image tool from System32 under an application pool must not fire
+  framework: synthetic
+  log:
+    EventCode: 4688
+    SubjectUserSid: S-1-5-82-3006700770-424185619-1745488364-794895919-4004696415
+    SubjectDomainName: IIS APPPOOL
+    SubjectUserName: DefaultAppPool
+    ParentProcessName: C:\Windows\System32\inetsrv\w3wp.exe
+    NewProcessName: C:\Windows\System32\conhost.exe
+    CommandLine: \??\C:\Windows\system32\conhost.exe 0xffffffff -ForceV1
+  expected: miss
+- name: SYSTEM process in Windows Temp with no web parent must not fire
+  framework: synthetic
+  log:
+    EventCode: 4688
+    SubjectUserSid: S-1-5-18
+    SubjectDomainName: NT AUTHORITY
+    SubjectUserName: SYSTEM
+    ParentProcessName: C:\Windows\System32\svchost.exe
+    NewProcessName: C:\Windows\Temp\setup.exe
+    CommandLine: C:\Windows\Temp\setup.exe /quiet
+  expected: miss
+links:
+- type: related
+  target: 5a3e4442-c678-48ac-9a46-5729dac26cd4
+- type: related
+  target: 183d54b2-1427-44a4-8dc3-169275fcb581
+changelog:
+- date: '2026-12-09'
+  version: 0.1.0
+  author: Steve Cooper
+  summary: Initial version.
